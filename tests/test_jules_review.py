@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -82,7 +83,10 @@ class JulesReviewContract(unittest.TestCase):
         self.assertIn("pull_request_target:\n    branches: [main]", workflow)
         self.assertIn("types: [opened, reopened, ready_for_review, synchronize]", workflow)
         self.assertIn("workflow_dispatch:", workflow)
-        self.assertEqual(workflow.count("uses: actions/setup-python@v5"), 2)
+        setup_python_refs = re.findall(r"^ +- uses: actions/setup-python@(\S+)", workflow, re.MULTILINE)
+        self.assertEqual(len(setup_python_refs), 2)
+        for ref in setup_python_refs:
+            self.assertRegex(ref, r"^[0-9a-f]{40}$")
         self.assertEqual(workflow.count('python-version: "3.11"'), 2)
         self.assertTrue(pull_request().trusted)
         self.assertTrue(pull_request(draft=True).draft)
