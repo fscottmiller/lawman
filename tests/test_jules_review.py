@@ -102,6 +102,12 @@ class JulesReviewContract(unittest.TestCase):
                 self.assertEqual(run(["--event", str(event), "--guard-only"]), 0)
             self.assertEqual(output.read_text(encoding="utf-8"), "reviewable=false\n")
 
+            output.unlink()
+            event.write_text(json.dumps({"pull_request": pull_request_document()}), encoding="utf-8")
+            with patch.dict(os.environ, environment, clear=True):
+                self.assertEqual(run(["--event", str(event), "--guard-only"]), 0)
+            self.assertEqual(output.read_text(encoding="utf-8"), "reviewable=true\n")
+
     def test_workflow_skips_forks_without_exposing_secrets(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         guard_job, review_job = workflow.split("\n  review:\n")
@@ -115,6 +121,7 @@ class JulesReviewContract(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             event = Path(directory) / "event.json"
             output = Path(directory) / "output"
+            summary = Path(directory) / "summary"
             event.write_text(
                 json.dumps({"pull_request": pull_request_document(head_repository="someone/fork")}),
                 encoding="utf-8",
@@ -122,10 +129,15 @@ class JulesReviewContract(unittest.TestCase):
             environment = {
                 "GITHUB_REPOSITORY": "fscottmiller/lawman",
                 "GITHUB_OUTPUT": str(output),
+                "GITHUB_STEP_SUMMARY": str(summary),
             }
             with patch.dict(os.environ, environment, clear=True):
                 self.assertEqual(run(["--event", str(event), "--guard-only"]), 0)
             self.assertEqual(output.read_text(encoding="utf-8"), "reviewable=false\n")
+            self.assertEqual(
+                summary.read_text(encoding="utf-8"),
+                "## Jules review\n\nSkipped: pull request from a fork. No Jules credential was provided.\n",
+            )
 
     def test_session_request_is_bound_to_head_branch_and_review_only(self) -> None:
         request = session_request("sources/github/fscottmiller/lawman", pull_request())
@@ -199,6 +211,26 @@ class JulesReviewContract(unittest.TestCase):
         )
         with self.assertRaisesRegex(ReviewError, "repeated a page token"):
             final_agent_message(repeated_token, {"name": "sessions/1"}, SHA)
+
+        with tempfile.TemporaryDirectory() as directory:
+            event = Path(directory) / "event.json"
+            summary = Path(directory) / "summary"
+            event.write_text(json.dumps({"pull_request": pull_request_document()}), encoding="utf-8")
+            environment = {
+                "GITHUB_REPOSITORY": "fscottmiller/lawman",
+                "GITHUB_TOKEN": "unused",
+                "JULES_API_KEY": "unused",
+                "GITHUB_STEP_SUMMARY": str(summary),
+            }
+            jules = FakeClient([ReviewError("API unavailable")])
+            with patch.dict(os.environ, environment, clear=True), patch(
+                "lawman.jules_review._jules_client", return_value=jules
+            ):
+                self.assertEqual(run(["--event", str(event)]), 1)
+            self.assertEqual(
+                summary.read_text(encoding="utf-8"),
+                "## Jules review\n\nAdvisory review unavailable: API unavailable\n",
+            )
 
     def test_completed_session_produces_sha_specific_review_comment(self) -> None:
         client = FakeClient(
@@ -367,9 +399,23 @@ class JulesReviewContract(unittest.TestCase):
         self.assertNotIn("github.event.pull_request.body", workflow)
         self.assertNotIn("document.get(\"title\")", module)
         self.assertNotIn("document.get(\"body\")", module)
-        run_lines = [line.strip() for line in workflow.splitlines() if line.strip().startswith("run:")]
-        self.assertEqual(len(run_lines), 2)
-        self.assertTrue(all('${{' not in line for line in run_lines))
+        run_bodies: list[list[str]] = []
+        run_indent = None
+        for line in workflow.splitlines():
+            stripped = line.lstrip()
+            if not stripped:
+                continue
+            indent = len(line) - len(stripped)
+            if run_indent is not None and indent > run_indent:
+                run_bodies[-1].append(stripped)
+                continue
+            run_indent = None
+            if stripped.startswith(("run:", "- run:")):
+                run_indent = indent + (2 if stripped.startswith("- ") else 0)
+                run_bodies.append([stripped])
+        self.assertEqual(len(run_bodies), 2)
+        for body in run_bodies:
+            self.assertNotIn("${{", "\n".join(body))
 
     def test_workflow_rejects_alternate_base_branches(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
