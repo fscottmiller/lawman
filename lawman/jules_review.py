@@ -377,7 +377,7 @@ def review_comment(pull_request: PullRequest, session: Mapping[str, Any], messag
 
 Reviewed commit `{pull_request.head_sha}`. [Open the Jules session]({session_url}).
 
-> Advisory only. Jules does not approve, request changes, merge, or make Lawman's decision.
+> Advisory only. This comment is not an approval, a request for changes, or a merge decision.
 
 {clean_message}
 """

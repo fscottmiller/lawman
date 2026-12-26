@@ -1,8 +1,7 @@
 # Advisory Jules reviews
 
 Lawman can ask Jules to review trusted pull requests automatically. The review is a comment tied to the exact head
-commit. It is evidence for a human, not a Lawman decision or merge gate. The workflow itself does not approve, merge,
-or request changes.
+commit. It is evidence for a human, not a Lawman decision or merge gate.
 
 ## Setup
 
@@ -39,5 +38,7 @@ excessive pagination, and failure to prove the reviewed SHA are recorded in the 
 after 20 minutes, and the complete review step has a 22-minute hard limit. The step uses `continue-on-error`, so
 provider availability cannot become merge authority accidentally.
 
-The workflow receives only `contents: read` and `pull-requests: write`. Jules remains advisory until a later Lawman
-contract explicitly defines how agent-review evidence affects a decision.
+The review job's workflow token grants `contents: read` and `pull-requests: write` only. It cannot merge a pull
+request or set a commit status or check run. Although `pull-requests: write` allows submitting a pull request review,
+Lawman's integration only creates or updates issue comments; it never calls GitHub's merge or review endpoints.
+Jules remains advisory until a later Lawman contract explicitly defines how agent-review evidence affects a decision.

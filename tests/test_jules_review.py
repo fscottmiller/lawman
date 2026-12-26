@@ -267,6 +267,7 @@ class JulesReviewContract(unittest.TestCase):
         self.assertIn(f"<!-- lawman-jules-review:{SHA} -->", body)
         self.assertIn(f"Reviewed commit `{SHA}`", body)
         self.assertIn("https://jules.google.com/task/1", body)
+        self.assertIn("This comment is not an approval, a request for changes, or a merge decision.", body)
 
     def test_completed_session_rejects_unverified_or_stale_head(self) -> None:
         session = {"name": "sessions/1", "state": "COMPLETED"}
@@ -376,14 +377,50 @@ class JulesReviewContract(unittest.TestCase):
 
     def test_review_integration_has_no_merge_authority(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        module = MODULE.read_text(encoding="utf-8")
+        guard_job, review_job = workflow.split("\n  review:\n")
+        for job, next_key, pull_requests in ((guard_job, "outputs", "read"), (review_job, "steps", "write")):
+            permissions = job.split("\n    permissions:\n", 1)[1].split(f"\n    {next_key}:", 1)[0]
+            self.assertEqual(
+                permissions.rstrip().splitlines(),
+                ["      contents: read", f"      pull-requests: {pull_requests}"],
+            )
 
-        self.assertIn("pull-requests: write", workflow)
-        self.assertNotIn("statuses: write", workflow)
-        self.assertNotIn("checks: write", workflow)
-        self.assertNotIn("pulls/merge", module)
-        self.assertNotIn('"/reviews"', module)
-        self.assertNotIn("AUTO_CREATE_PR\"", module)
+        with tempfile.TemporaryDirectory() as directory:
+            event = Path(directory) / "event.json"
+            event.write_text(json.dumps({"pull_request": pull_request_document()}), encoding="utf-8")
+            environment = {
+                "GITHUB_REPOSITORY": "fscottmiller/lawman",
+                "GITHUB_TOKEN": "unused",
+                "JULES_API_KEY": "unused",
+            }
+            marker = f"<!-- lawman-jules-review:{SHA} -->"
+            existing_comment = {"id": 42, "body": marker, "user": {"login": "github-actions[bot]"}}
+            source = {"name": "sources/1", "githubRepo": {"owner": "fscottmiller", "repo": "lawman"}}
+            session = {"name": "sessions/1", "state": "COMPLETED", "url": "https://jules.google.com/task/1"}
+            activities = timed_activities([
+                {"artifacts": [{"bashOutput": {"command": "git rev-parse HEAD", "output": SHA}}]},
+                {"agentMessaged": {"agentMessage": "Advisory finding"}},
+            ])
+            for comments, method, path in (
+                ([], "POST", "/repos/fscottmiller/lawman/issues/16/comments"),
+                ([existing_comment], "PATCH", "/repos/fscottmiller/lawman/issues/comments/42"),
+            ):
+                github = FakeClient([comments, {"id": 42}])
+                jules = FakeClient([{"sources": [source]}, session, {"activities": activities}])
+                with (
+                    self.subTest(method=method),
+                    patch.dict(os.environ, environment, clear=True),
+                    patch("lawman.jules_review._github_client", return_value=github),
+                    patch("lawman.jules_review._jules_client", return_value=jules),
+                ):
+                    self.assertEqual(run(["--event", str(event)]), 0)
+                    self.assertEqual(
+                        [(verb, endpoint) for verb, endpoint, _ in github.requests],
+                        [
+                            ("GET", "/repos/fscottmiller/lawman/issues/16/comments?per_page=100&page=1"),
+                            (method, path),
+                        ],
+                    )
 
     def test_pull_request_content_is_not_shell_interpolated(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
