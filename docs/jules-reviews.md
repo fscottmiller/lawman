@@ -11,16 +11,17 @@ commit. It is evidence for a human, not a Lawman decision or merge gate.
 
 The `Jules review` workflow runs for pull requests targeting `main` when they are opened, reopened, marked ready, or
 receive a new commit. A maintainer can also run it manually from the repository's default branch with **Actions →
-Jules review → Run workflow** and a pull request number.
+Jules review → Run workflow** and the number of a pull request targeting `main`.
 
 Draft pull requests wait until they are marked ready. Pull requests from forks are skipped by the secret-free guard;
 the job summary says why, and the Jules credential is never supplied to their workflow job.
 
 ## What it does
 
-The workflow gives Jules the pull request's head branch and exact head SHA in a review-only prompt. Before publishing,
-it requires structured Jules shell evidence that the last command before the final message verified that SHA. It does
-not include the pull request title or body in the prompt, and the Jules API's default no-automation mode does not
+The workflow supplies the head branch as structured checkout metadata and the exact head SHA in a review-only prompt.
+Before publishing, it requires structured Jules shell evidence that the final message has its own HEAD verification
+and that no later shell command was run. The prompt does not include the pull request title or body, and the
+Jules API's default no-automation mode does not
 automatically create a pull request. The final agent message is posted as one comment identified by the head SHA.
 Re-running the review for the same SHA updates that comment.
 

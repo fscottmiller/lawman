@@ -152,6 +152,8 @@ class JulesReviewContract(unittest.TestCase):
         )
         self.assertEqual(request["automationMode"], "AUTOMATION_MODE_UNSPECIFIED")
         prompt = request["prompt"]
+        self.assertNotIn(pull_request().head_ref, prompt)
+        self.assertIn("against base branch main.", prompt)
         self.assertIn(SHA, prompt)
         self.assertIn(f"git checkout --detach {SHA}", prompt)
         self.assertIn("verify `git rev-parse HEAD`", prompt)
@@ -187,6 +189,28 @@ class JulesReviewContract(unittest.TestCase):
                 timeout=1.0,
                 poll_interval=0.0,
             )
+
+        sleeps: list[float] = []
+        for ticks, poll_interval, expected_sleep, fetches in (
+            ([0.0, 0.0, 20.0], 30.0, 20.0, 0),
+            ([0.0, 0.0, 15.0, 21.0], 15.0, 15.0, 1),
+        ):
+            with self.subTest(poll_interval=poll_interval):
+                sleeps.clear()
+                client = FakeClient([{"name": "sessions/1", "state": "COMPLETED"}])
+                clock = iter(ticks)
+                with self.assertRaisesRegex(ReviewError, "timed out"):
+                    wait_for_session(
+                        client,
+                        {"name": "sessions/1", "state": "QUEUED"},
+                        timeout=20.0,
+                        poll_interval=poll_interval,
+                        clock=lambda: next(clock),
+                        sleep=sleeps.append,
+                    )
+                self.assertEqual(sleeps, [expected_sleep])
+                self.assertEqual(client.requests, [("GET", "/sessions/1", None)] * fetches)
+
         with self.assertRaisesRegex(ReviewError, "unknown state"):
             wait_for_session(
                 FakeClient([]),
@@ -342,7 +366,13 @@ class JulesReviewContract(unittest.TestCase):
                 },
             ],
         )
-        for activities in cases:
+        for activities in cases + (
+            [
+                {"artifacts": [{"bashOutput": {"command": "git rev-parse HEAD", "output": SHA}}]},
+                {"agentMessaged": {"agentMessage": "Verified review"}},
+                {"agentMessaged": {"agentMessage": "Unverified follow-up"}},
+            ],
+        ):
             if not any("agentMessaged" in activity for activity in activities):
                 activities = [*activities, {"agentMessaged": {"agentMessage": "Looks good"}}]
             client = FakeClient([{"activities": timed_activities(activities)}])
@@ -464,6 +494,32 @@ class JulesReviewContract(unittest.TestCase):
 
         self.assertIn("pull_request_target:\n    branches: [main]", trigger)
         self.assertNotIn("branches: ['**']", trigger)
+
+        with tempfile.TemporaryDirectory() as directory:
+            event = Path(directory) / "event.json"
+            event.write_text(json.dumps({"inputs": {"pull_request": "16"}}), encoding="utf-8")
+            document = pull_request_document()
+            document["base"]["ref"] = "release"
+            for args in ([], ["--guard-only"]):
+                with self.subTest(args=args):
+                    output = Path(directory) / ("guard-output" if args else "review-output")
+                    summary = Path(directory) / ("guard-summary" if args else "review-summary")
+                    environment = {
+                        "GITHUB_REPOSITORY": "fscottmiller/lawman",
+                        "GITHUB_OUTPUT": str(output),
+                        "GITHUB_STEP_SUMMARY": str(summary),
+                    }
+                    github = FakeClient([document])
+                    with (
+                        patch.dict(os.environ, environment, clear=True),
+                        patch("lawman.jules_review._github_client", return_value=github),
+                        patch("lawman.jules_review._jules_client") as jules,
+                    ):
+                        self.assertEqual(run(["--event", str(event), *args]), 0)
+                    self.assertEqual(github.requests, [("GET", "/repos/fscottmiller/lawman/pulls/16", None)])
+                    jules.assert_not_called()
+                    self.assertEqual(output.read_text(encoding="utf-8"), "reviewable=false\n")
+                    self.assertIn("Skipped: pull request does not target main.", summary.read_text(encoding="utf-8"))
 
     def test_load_pull_request_uses_embedded_target_event(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
