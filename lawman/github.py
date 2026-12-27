@@ -61,7 +61,7 @@ hold a gate open by pointing Lawman at something that never answers.
 MAXIMUM_RESPONSE_BYTES = 1_048_576
 """How much of a response Lawman will read. An issue is text; a megabyte is generous."""
 
-_BLOCK = re.compile(rf"(?m)^[ \t]*```[ \t]*{BLOCK_TAG}[ \t]*\n(.*?)\n[ \t]*```[ \t]*$", re.DOTALL)
+_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 
 _NAME = r"[A-Za-z0-9._-]+"
 """What a GitHub owner or repository name is made of."""
@@ -319,12 +319,29 @@ def _block(body: str, reference: IssueReference) -> str:
     its contract twice has two answers, and picking one is Lawman deciding
     what the work is.
     """
-    blocks = _BLOCK.findall(body)
+    blocks: list[str] = []
+    lines = body.splitlines()
+    opening = ""
+    start = None
+    for index, line in enumerate(lines):
+        match = _FENCE.fullmatch(line)
+        if match is None:
+            continue
+        fence, info = match.groups()
+        if opening:
+            if fence.startswith(opening) and not info.strip(" \t"):
+                if start is not None:
+                    blocks.append("\n".join(lines[start:index]))
+                opening, start = "", None
+        elif fence[0] == "~" or "`" not in info:
+            opening = fence
+            if fence == "```" and info.strip(" \t") == BLOCK_TAG:
+                start = index + 1
     if not blocks:
         raise LawmanError(f"{reference.url} has no fenced {BLOCK_TAG} block")
     if len(blocks) > 1:
         raise LawmanError(f"{reference.url} has {len(blocks)} fenced {BLOCK_TAG} blocks; exactly one is the contract")
-    return str(blocks[0])
+    return blocks[0]
 
 
 def _document(text: str, reference: IssueReference) -> Any:

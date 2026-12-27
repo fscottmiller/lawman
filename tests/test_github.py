@@ -297,6 +297,26 @@ class ReadsTheContractFromTheIssue(GitHubIssueContractTest):
             self.assertEqual(accepted.exit_code, 0, accepted.stderr)
             self.assertEqual([item["id"] for item in accepted.document["criteria"]], ["AC1", "AC2", "AC3"])
 
+    def test_reads_only_the_contract_outside_example_fences(self):
+        example = block(contract_json(CRITERIA[:1]))
+        examples = {
+            "four backticks": f"````markdown\n{example}\n````",
+            "shorter fence and trailing text do not close": f"`````\n````\n````` not a close\n{example}\n`````",
+            "tildes close only with tildes": f"   ~~~~markdown\n````\n{example}\n  ~~~~~ \t",
+        }
+        for situation, quoted in examples.items():
+            issue = fake_github.issue(body(prose=quoted))
+            with self.subTest(situation=situation), fake_github.serving(issue) as server:
+                accepted = work(server.origin, self.evidence)
+
+                self.assertEqual(accepted.exit_code, 0, accepted.stderr)
+                self.assertEqual([item["id"] for item in accepted.document["criteria"]], ["AC1", "AC2", "AC3"])
+
+    def test_fence_scanner_reads_crlf_without_body_normalization(self):
+        example = f"````markdown\n{block(contract_json(CRITERIA[:1]))}\n````"
+        raw_body = body(prose=example).replace("\n", "\r\n")
+        self.assertEqual(github._block(raw_body, IssueReference.from_url(ISSUE_URL)), contract_json())
+
     def test_local_and_github_contracts_bind_evidence_identically(self):
         """AC9 of #12, AC6 of #8. One domain model, one binding rule, two sources."""
         entries = proving("AC1", "AC2", "AC3", failed=("AC2",), missing=("AC3",))
@@ -569,6 +589,8 @@ class RefusesAnythingItCannotReadAsAContract(GitHubIssueContractTest):
         bodies = {
             "no tagged block": (body(tag="json"), f"no fenced {BLOCK_TAG} block"),
             "no body at all": ("", f"no fenced {BLOCK_TAG} block"),
+            "only a quoted contract": (f"````\n{block(contract_json())}\n````", f"no fenced {BLOCK_TAG} block"),
+            "only a quoted contract in an unclosed fence": (f"````\n{block(contract_json())}", "no fenced"),
             "only an inline mention": (f"`{BLOCK_TAG}` is mentioned but never fenced.", "no fenced"),
             "a near-miss tag": (body(tag=f"{BLOCK_TAG}-v2"), "no fenced"),
             "two tagged blocks": (
