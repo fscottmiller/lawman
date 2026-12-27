@@ -317,6 +317,16 @@ class ReadsTheContractFromTheIssue(GitHubIssueContractTest):
         raw_body = body(prose=example).replace("\n", "\r\n")
         self.assertEqual(github._block(raw_body, IssueReference.from_url(ISSUE_URL)), contract_json())
 
+    def test_preserves_unicode_line_separator_in_contract_json(self):
+        description = "First line\u2028Second line"
+        criteria = [{**CRITERIA[0], "description": description}, *CRITERIA[1:]]
+        contract = json.dumps({"criteria": criteria}, ensure_ascii=False)
+        with fake_github.serving(fake_github.issue(body(contract=contract))) as server:
+            accepted = work(server.origin, self.evidence)
+
+        self.assertEqual(accepted.exit_code, 0, accepted.stderr)
+        self.assertEqual(accepted.document["criteria"][0]["description"], description)
+
     def test_local_and_github_contracts_bind_evidence_identically(self):
         """AC9 of #12, AC6 of #8. One domain model, one binding rule, two sources."""
         entries = proving("AC1", "AC2", "AC3", failed=("AC2",), missing=("AC3",))
