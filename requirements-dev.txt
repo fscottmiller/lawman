@@ -8,3 +8,4 @@ flake8==7.3.0
 isort==8.0.1
 lxml==6.2.1
 unittest-xml-reporting==4.0.0
+pip-audit==2.10.1
