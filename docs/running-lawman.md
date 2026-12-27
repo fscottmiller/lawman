@@ -345,9 +345,20 @@ The final job outcome combines two independent facts:
 
 The log keeps suite failure, unsatisfied work, and refused evaluation
 distinct. Lawman decides only whether the work contract is satisfied. GitHub
-repository rules authorize merge, consistent with ADR 8. To activate the gate,
-require the exact **Lawman** status in the rule protecting **main**; an optional
-status is not a gate.
+repository rules authorize merge, consistent with ADR 8. In GitHub, enforce a
+branch ruleset targeting **main** with no bypass actors:
+
+* Require the exact **Lawman** status check.
+* Require a pull request before merging with **1 required approval**, enable
+  **Require review from Code Owners**, and dismiss stale approvals when new
+  commits are pushed.
+
+GitHub uses `.github/CODEOWNERS` from the base branch. It covers `.github/`
+(including the workflows and CODEOWNERS itself), `lawman/pr_gate.py`, the
+JUnit adapter, and `.lawman/`. Listing owners alone does not require their
+approval. With the ruleset enabled, a PR cannot merge a change to these paths
+on the strength of its own green check alone. If a code owner authors such a
+PR, another listed owner with write access must approve it.
 
 This is a bootstrap boundary, not adversarial isolation. The pinned, verified
 checkout resists ordinary evaluator substitution, but the pull request still
