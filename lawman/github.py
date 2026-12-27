@@ -320,7 +320,7 @@ def _block(body: str, reference: IssueReference) -> str:
     what the work is.
     """
     blocks: list[str] = []
-    lines = body.splitlines()
+    lines = body.replace("\r\n", "\n").split("\n")
     opening = ""
     start = None
     for index, line in enumerate(lines):
